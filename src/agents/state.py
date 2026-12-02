@@ -1,5 +1,5 @@
 from typing import Any, Literal
-from typing_extensions import TypedDict
+from typing_extensions import NotRequired, TypedDict
 
 
 class RetrievedDocument(TypedDict):
@@ -81,6 +81,7 @@ class AgentState(TypedDict):
     max_hops: int
     synthesis_answer: str
     complexity_score: float
+    _needs_another_hop: NotRequired[bool]
     # Guardrail fields
     guardrail_violations: list[GuardrailViolation]
     input_blocked: bool          # True if input guardrails rejected the query

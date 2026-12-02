@@ -175,6 +175,32 @@ async def decompose_query(state: AgentState) -> dict[str, Any]:
     client = get_openai_client()
     settings = get_settings()
     hop_contexts = state.get("hop_contexts", [])
+    current_hop = state.get("current_hop", 0) + 1
+
+    # Preserve follow-up sub-queries already planned by hop_synthesize for this hop
+    existing_subs = state.get("sub_queries", [])
+    planned_followups = [
+        sq
+        for sq in existing_subs
+        if sq.get("hop_number") == current_hop
+        and not sq.get("answered", False)
+        and str(sq.get("sub_query", "")).strip()
+    ]
+    if planned_followups:
+        sub_queries = planned_followups[: settings.SUB_QUERY_MAX]
+        reasoning_step: ReasoningStep = {
+            "step_number": len(state.get("reasoning_chain", [])),
+            "action": "decompose",
+            "input_text": query,
+            "output_text": f"Using {len(sub_queries)} follow-up sub-queries for hop {current_hop}",
+            "confidence": 0.85,
+        }
+        return {
+            "sub_queries": sub_queries,
+            "current_hop": current_hop,
+            "_needs_another_hop": False,
+            "reasoning_chain": state.get("reasoning_chain", []) + [reasoning_step],
+        }
 
     # Build prior context summary from previous hops
     prior_parts: list[str] = []
@@ -194,7 +220,6 @@ async def decompose_query(state: AgentState) -> dict[str, Any]:
     parsed = _parse_json_from_llm(content, [])
 
     sub_queries: list[SubQuery] = []
-    current_hop = state.get("current_hop", 0) + 1
 
     if isinstance(parsed, list):
         for item in parsed[: settings.SUB_QUERY_MAX]:
@@ -233,6 +258,7 @@ async def decompose_query(state: AgentState) -> dict[str, Any]:
     return {
         "sub_queries": sub_queries,
         "current_hop": current_hop,
+        "_needs_another_hop": False,
         "reasoning_chain": state.get("reasoning_chain", []) + [reasoning_step],
     }
 

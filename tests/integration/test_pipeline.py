@@ -186,3 +186,68 @@ async def test_cache_hit_returns_cached(mock_redis):
     hit = await cache.get(query)
     assert hit is not None
     assert hit["answer"] == response_payload["answer"]
+
+
+@pytest.mark.asyncio
+async def test_pipeline_redacts_pii_before_llm_calls():
+    from src.agents.nodes import get_openai_client
+
+    client = get_openai_client()
+    seen_prompts: list[str] = []
+    original_side_effect = client.chat.completions.create.side_effect
+
+    async def spy_create(*args, **kwargs):
+        messages = kwargs.get("messages", [])
+        seen_prompts.append(" ".join([m.get("content", "") for m in messages]))
+        return await original_side_effect(*args, **kwargs)
+
+    client.chat.completions.create = AsyncMock(side_effect=spy_create)
+    try:
+        agent = compile_graph()
+        raw_query = "What are the pillars of Qatar National Vision 2030? Email me at leak@example.com."
+        initial_state: AgentState = {
+            "query": raw_query,
+            "language": "en",
+            "language_confidence": 0.0,
+            "expanded_query": "",
+            "retrieved_docs": [],
+            "reranked_docs": [],
+            "draft_answer": "",
+            "quality_score": {"faithfulness": 1.0, "language_consistent": True, "grounded": True},
+            "final_answer": "",
+            "citations": [],
+            "retry_count": 0,
+            "error": None,
+            "trace_id": "test-pii-pipeline",
+            "is_multi_hop": False,
+            "sub_queries": [],
+            "reasoning_chain": [],
+            "hop_contexts": [],
+            "current_hop": 0,
+            "max_hops": 3,
+            "synthesis_answer": "",
+            "complexity_score": 0.0,
+            "guardrail_violations": [],
+            "input_blocked": False,
+            "output_sanitized": False,
+            "sanitized_query": raw_query,
+            "current_step": "",
+            "steps_completed": [],
+            "session_id": None,
+            "user_id": None,
+            "chat_history": [],
+            "raw_query": raw_query,
+            "rewritten_query": raw_query,
+            "user_memories": [],
+        }
+
+        result = await agent.ainvoke(initial_state)
+
+        assert result["raw_query"] == raw_query
+        assert "leak@example.com" not in result["query"]
+        assert "[EMAIL]" in result["query"]
+        assert len(seen_prompts) > 0
+        for prompt in seen_prompts:
+            assert "leak@example.com" not in prompt
+    finally:
+        client.chat.completions.create = AsyncMock(side_effect=original_side_effect)

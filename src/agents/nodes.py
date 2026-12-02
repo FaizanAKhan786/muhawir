@@ -369,8 +369,11 @@ async def input_guardrail(state: AgentState) -> dict[str, Any]:
             result.violations,
         )
 
+    raw_query = state.get("raw_query") or query
     return {
         "input_blocked": not result.allowed,
+        "raw_query": raw_query,
+        "query": result.modified_text,
         "sanitized_query": result.modified_text,
         "guardrail_violations": existing_violations + new_violations,
         "current_step": "🛡️ Input Safety Check",
@@ -385,6 +388,11 @@ async def blocked_response(state: AgentState) -> dict[str, Any]:
     format_response node can serve it cleanly.
     """
     language = state.get("language", "en")
+    if state.get("language_confidence", 0.0) == 0.0:
+        source_text = state.get("raw_query") or state.get("query", "")
+        if source_text:
+            detected_lang, _ = detect_language_rule_based(source_text)
+            language = "ar" if detected_lang == "ar" else "en"
     violations = state.get("guardrail_violations", [])
     violation_types = {v.get("stage", "") + ":" + v.get("check", "") for v in violations}
 
@@ -408,6 +416,7 @@ async def blocked_response(state: AgentState) -> dict[str, Any]:
     )
 
     return {
+        "language": language,
         "draft_answer": message,
         "final_answer": message,
         "citations": [],

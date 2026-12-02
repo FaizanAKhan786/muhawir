@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 import time
 import uuid
 from typing import Any, AsyncGenerator
@@ -27,6 +28,7 @@ from src.api.schemas import (
 from src.config import get_settings
 from src.evaluation.ragas_eval import run_ragas_evaluation
 from src.evaluation.regression import check_regression
+from src.guardrails.input_guards import run_input_guards
 from src.memory.long_term import get_long_term_memory_store
 from src.memory.short_term import get_conversation_memory
 
@@ -66,16 +68,18 @@ async def chat_stream(
     settings = get_settings()
     trace_id = str(uuid.uuid4())
 
-    # Check Semantic Cache from app state
+    # Check Semantic Cache only for stateless queries after input guardrails
     cache = getattr(request.app.state, "semantic_cache", None)
-    if cache:
-        cached_result = await cache.get(chat_req.query)
-        if cached_result:
-            async def cache_gen() -> AsyncGenerator[dict, None]:
-                yield {"event": "status", "data": json.dumps({"type": "status", "data": "Cache hit: delivering response"})}
-                yield {"event": "answer", "data": json.dumps({"type": "answer", "data": cached_result})}
+    if cache and not chat_req.session_id:
+        guard_check = run_input_guards(chat_req.query, pii_strict=False)
+        if guard_check.allowed:
+            cached_result = await cache.get(guard_check.modified_text)
+            if cached_result:
+                async def cache_gen() -> AsyncGenerator[dict, None]:
+                    yield {"event": "status", "data": json.dumps({"type": "status", "data": "Cache hit: delivering response"})}
+                    yield {"event": "answer", "data": json.dumps({"type": "answer", "data": cached_result})}
 
-            return EventSourceResponse(cache_gen())
+                return EventSourceResponse(cache_gen())
 
     # Langfuse trace setup
     lf_client = get_langfuse_client()
@@ -149,6 +153,7 @@ async def chat_stream(
                 "quality_gate":         "✅ Quality Gate",
                 "format_response":      "📋 Formatting Response",
                 "decompose_query":      "🔬 Decomposing Into Sub-Queries",
+                "retry_decompose":      "🔄 Retrying Multi-Hop Decomposition",
                 "multi_hop_retrieve":   "📚 Multi-Hop Retrieval",
                 "multi_hop_rerank":     "⚡ Multi-Hop Reranking",
                 "hop_synthesize":       "🔗 Synthesizing Hop Findings",
@@ -220,9 +225,18 @@ async def chat_stream(
                 except Exception as mem_err:
                     logger.warning("Failed to persist conversation turn: %s", mem_err)
 
-            # Save in semantic cache (only non-blocked, non-sanitized responses)
-            if cache and result_state.get("final_answer") and not result_state.get("input_blocked"):
-                await cache.set(chat_req.query, final_response, ttl=settings.CACHE_TTL)
+            # Save in semantic cache (stateless, non-blocked, non-sanitized, faithful responses only)
+            quality_score = result_state.get("quality_score") or {}
+            if (
+                cache
+                and not chat_req.session_id
+                and result_state.get("final_answer")
+                and not result_state.get("input_blocked")
+                and not result_state.get("output_sanitized")
+                and quality_score.get("faithfulness", 0.0) >= settings.FAITHFULNESS_THRESHOLD
+            ):
+                cache_key_query = result_state.get("sanitized_query") or chat_req.query
+                await cache.set(cache_key_query, final_response, ttl=settings.CACHE_TTL)
 
             if lf_trace:
                 lf_trace.update(output=final_response)
@@ -310,7 +324,8 @@ async def health_check(request: Request) -> HealthResponse:
 
         t0 = time.time()
         async with httpx.AsyncClient(timeout=2.0) as client:
-            resp = await client.get(f"{settings.VLLM_BASE_URL.rstrip('/v1')}/health")
+            vllm_base = re.sub(r"/v1/?$", "", settings.VLLM_BASE_URL.rstrip("/"))
+            resp = await client.get(f"{vllm_base}/health")
             lat = round((time.time() - t0) * 1000, 2)
             if resp.status_code == 200:
                 services["vllm"] = ServiceStatus(status="healthy", latency_ms=lat)

@@ -171,6 +171,18 @@ async def wrapped_expand_query(state: AgentState) -> dict[str, Any]:
     return res
 
 
+async def wrapped_retry_decompose(state: AgentState) -> dict[str, Any]:
+    """Re-decompose multi-hop query on quality-gate failure and increment retry_count."""
+    retry_state: AgentState = {
+        **state,
+        "sub_queries": [],
+        "_needs_another_hop": False,
+    }
+    res = await decompose_query(retry_state)
+    res["retry_count"] = state.get("retry_count", 0) + 1
+    return res
+
+
 # ---------------------------------------------------------------------------
 # Graph builder
 # ---------------------------------------------------------------------------
@@ -214,6 +226,7 @@ def build_graph() -> StateGraph:
 
     # ---- Multi-hop path ----
     workflow.add_node("decompose_query", trace_node("decompose_query", decompose_query))
+    workflow.add_node("retry_decompose", trace_node("retry_decompose", wrapped_retry_decompose))
     workflow.add_node("multi_hop_retrieve", trace_node("multi_hop_retrieve", multi_hop_retrieve))
     workflow.add_node("multi_hop_rerank", trace_node("multi_hop_rerank", multi_hop_rerank))
     workflow.add_node("hop_synthesize", trace_node("hop_synthesize", hop_synthesize))
@@ -270,6 +283,7 @@ def build_graph() -> StateGraph:
 
     # Multi-hop sequential edges
     workflow.add_edge("decompose_query", "multi_hop_retrieve")
+    workflow.add_edge("retry_decompose", "multi_hop_retrieve")
     workflow.add_edge("multi_hop_retrieve", "multi_hop_rerank")
     workflow.add_edge("multi_hop_rerank", "hop_synthesize")
 
@@ -291,7 +305,7 @@ def build_graph() -> StateGraph:
         check_quality_gate,
         {
             "format_response": "format_response_mh",
-            "expand_query": "decompose_query",  # Re-decompose on quality failure
+            "expand_query": "retry_decompose",  # Re-decompose and increment retry_count
         },
     )
     workflow.add_edge("format_response_mh", END)

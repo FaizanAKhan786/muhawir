@@ -431,3 +431,112 @@ async def test_final_synthesize_produces_answer_with_citations():
     assert len(result["citations"]) >= 1
     assert len(result["reasoning_chain"]) >= 1
     assert result["reasoning_chain"][-1]["action"] == "synthesize"
+
+
+# ---------------------------------------------------------------------------
+# Compiled LangGraph multi-hop regression tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_compiled_graph_executes_multiple_hops():
+    """LangGraph preserves _needs_another_hop and runs follow-up hops cleanly."""
+    from src.agents.graph import compile_graph
+    from src.agents.nodes import get_openai_client
+
+    client = get_openai_client()
+    original_create = client.chat.completions.create
+    hop_synth_calls = 0
+
+    async def two_hop_mock(*args, **kwargs):
+        nonlocal hop_synth_calls
+        messages = kwargs.get("messages", [])
+        prompt_text = " ".join([m.get("content", "") for m in messages])
+
+        if "you are on hop" in prompt_text.lower():
+            hop_synth_calls += 1
+            resp = MagicMock()
+            choice = MagicMock()
+            if hop_synth_calls == 1:
+                choice.message.content = json.dumps({
+                    "sub_answers": [
+                        {
+                            "sub_query": "What are the economic goals of Saudi Vision 2030?",
+                            "answer": "Diversifying non-oil revenue.",
+                            "confidence": 0.75,
+                            "needs_more_info": True,
+                        }
+                    ],
+                    "partial_synthesis": "Saudi economic targets identified; Qatar details still needed.",
+                    "needs_another_hop": True,
+                    "next_questions": ["What are the four pillars of Qatar National Vision 2030?"],
+                })
+            else:
+                choice.message.content = json.dumps({
+                    "sub_answers": [
+                        {
+                            "sub_query": "What are the four pillars of Qatar National Vision 2030?",
+                            "answer": "Human, social, economic, and environmental development.",
+                            "confidence": 0.90,
+                            "needs_more_info": False,
+                        }
+                    ],
+                    "partial_synthesis": "Both national visions emphasize economic diversification.",
+                    "needs_another_hop": False,
+                    "next_questions": [],
+                })
+            resp.choices = [choice]
+            return resp
+
+        return await original_create(*args, **kwargs)
+
+    client.chat.completions.create = AsyncMock(side_effect=two_hop_mock)
+    try:
+        agent = compile_graph()
+        state = _make_base_state(
+            query="Compare the economic goals of Saudi Vision 2030 and Qatar National Vision 2030",
+        )
+        result = await agent.ainvoke(state)
+
+        assert hop_synth_calls == 2
+        assert result["current_hop"] == 2
+        assert len(result["hop_contexts"]) == 2
+        assert result["final_answer"] != ""
+    finally:
+        client.chat.completions.create = original_create
+
+
+@pytest.mark.asyncio
+async def test_compiled_graph_multihop_quality_retry_terminates_at_max_retries():
+    """Failing quality_gate_mh increments retry_count and exits at MAX_RETRIES instead of looping."""
+    from src.agents.graph import compile_graph
+    from src.agents.nodes import get_openai_client
+
+    client = get_openai_client()
+    original_create = client.chat.completions.create
+
+    async def failing_quality_mock(*args, **kwargs):
+        messages = kwargs.get("messages", [])
+        prompt_text = " ".join([m.get("content", "") for m in messages])
+
+        if "Is this answer fully supported?" in prompt_text:
+            resp = MagicMock()
+            choice = MagicMock()
+            choice.message.content = json.dumps({"faithful": False, "language_ok": True, "score": 0.3})
+            resp.choices = [choice]
+            return resp
+
+        return await original_create(*args, **kwargs)
+
+    client.chat.completions.create = AsyncMock(side_effect=failing_quality_mock)
+    try:
+        agent = compile_graph()
+        state = _make_base_state(
+            query="Compare the economic goals of Saudi Vision 2030 and Qatar National Vision 2030",
+        )
+        result = await agent.ainvoke(state)
+
+        assert result["retry_count"] == 2
+        assert result["final_answer"].startswith("⚠️ Low confidence:")
+    finally:
+        client.chat.completions.create = original_create
