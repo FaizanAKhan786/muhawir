@@ -1,6 +1,10 @@
 import pytest
 from src.retrieval.chunking import chunk_documents, normalize_arabic
-from src.retrieval.hybrid import BM25Index, reciprocal_rank_fusion
+from src.retrieval.hybrid import (
+    BM25Index,
+    lookup_document_in_store,
+    reciprocal_rank_fusion,
+)
 
 
 def test_bm25_search_returns_results(sample_documents):
@@ -72,3 +76,55 @@ def test_chunking_respects_boundaries(sample_documents):
         assert "text" in chunk
         assert len(chunk["text"]) > 0
         assert chunk["chunk_index"] >= 0
+
+
+def test_bm25_mixed_language_case_insensitive():
+    mixed_docs = [
+        {
+            "doc_id": "doc_mix_1",
+            "chunk_id": "doc_mix_1_c0",
+            "text": "يستخدم نظام محاور إطار LangGraph لتشغيل الوكلاء.",
+            "language": "mixed",
+        },
+        {
+            "doc_id": "doc_en_only",
+            "chunk_id": "doc_en_only_c0",
+            "text": "General overview of enterprise database tuning.",
+            "language": "en",
+        },
+        {
+            "doc_id": "doc_ar_only",
+            "chunk_id": "doc_ar_only_c0",
+            "text": "مقدمة عامة في قواعد البيانات المؤسسية.",
+            "language": "ar",
+        },
+    ]
+    index = BM25Index(corpus=mixed_docs)
+    results = index.search("langgraph", top_k=3)
+    assert results[0][0] == "doc_mix_1_c0"
+    assert results[0][1] > results[1][1]
+
+
+def test_lookup_document_in_store_reconstructs_chunks():
+    store = {
+        "doc_multi_c1": {
+            "doc_id": "doc_multi",
+            "chunk_id": "doc_multi_c1",
+            "chunk_index": 1,
+            "text": "Second section.",
+            "language": "en",
+            "section_title": "Overview",
+        },
+        "doc_multi_c0": {
+            "doc_id": "doc_multi",
+            "chunk_id": "doc_multi_c0",
+            "chunk_index": 0,
+            "text": "First section.",
+            "language": "en",
+            "section_title": "Overview",
+        },
+    }
+    doc = lookup_document_in_store("doc_multi", store=store)
+    assert doc is not None
+    assert doc["doc_id"] == "doc_multi"
+    assert doc["text"] == "First section. Second section."

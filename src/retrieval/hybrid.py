@@ -12,9 +12,9 @@ logger = logging.getLogger(__name__)
 
 def tokenize_for_bm25(text: str, language: str = "auto") -> list[str]:
     """Tokenize query or document for BM25 with language-aware normalization."""
-    # If contains Arabic characters or explicitly Arabic, normalize Arabic
-    if any("\u0600" <= c <= "\u06FF" for c in text) or language == "ar":
-        text = normalize_arabic(text)
+    # If contains Arabic characters or explicitly Arabic, normalize Arabic and lowercase Latin terms
+    if any("\u0600" <= c <= "\u06FF" for c in text) or language in ("ar", "mixed"):
+        text = normalize_arabic(text).lower()
     else:
         text = normalize_english(text)
 
@@ -190,6 +190,36 @@ def set_retrieval_components(
 
 def get_retrieval_components():
     return _GLOBAL_BM25_INDEX, _GLOBAL_VECTOR_SEARCHER, _GLOBAL_DOCUMENT_STORE
+
+
+def lookup_document_in_store(
+    doc_id: str,
+    store: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any] | None:
+    """Resolve a full document by ID directly or by aggregating its ordered chunks."""
+    if not doc_id:
+        return None
+    target_store = _GLOBAL_DOCUMENT_STORE if store is None else store
+
+    direct = target_store.get(doc_id)
+    if direct is not None and "chunk_index" not in direct:
+        return direct
+
+    matching_chunks = [
+        item for item in target_store.values() if item.get("doc_id") == doc_id
+    ]
+    if matching_chunks:
+        matching_chunks.sort(key=lambda c: int(c.get("chunk_index", 0)))
+        first = matching_chunks[0]
+        return {
+            "doc_id": doc_id,
+            "title": first.get("title") or first.get("section_title") or first.get("metadata", {}).get("title", ""),
+            "text": " ".join(c.get("text", "") for c in matching_chunks if c.get("text")),
+            "language": first.get("language", "en"),
+            "metadata": first.get("metadata", {}),
+        }
+
+    return direct
 
 
 async def hybrid_retrieve(

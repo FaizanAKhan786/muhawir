@@ -18,6 +18,7 @@ except ImportError:
 
 
 from src.agents.tools import calculate as safe_calculate
+from src.retrieval.chunking import normalize_arabic_digits
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +123,8 @@ def convert_hijri_gregorian(date_str: str, direction: str = "hijri_to_gregorian"
     Direction: 'hijri_to_gregorian' or 'gregorian_to_hijri'.
     """
     try:
-        parts = [int(p) for p in date_str.strip().split("-")]
+        normalized_date = normalize_arabic_digits(date_str).strip()
+        parts = [int(p) for p in normalized_date.split("-")]
         if len(parts) != 3:
             return "Error: Date must be in YYYY-MM-DD format."
         year, month, day = parts[0], parts[1], parts[2]

@@ -18,7 +18,7 @@ except ImportError:
 
 
 from src.agents.graph import get_langfuse_client
-from src.retrieval.hybrid import _GLOBAL_DOCUMENT_STORE, hybrid_retrieve
+from src.retrieval.hybrid import _GLOBAL_DOCUMENT_STORE, hybrid_retrieve, lookup_document_in_store
 
 logger = logging.getLogger(__name__)
 
@@ -72,14 +72,7 @@ async def get_document_content(doc_id: str) -> dict[str, Any]:
     if not doc_id:
         return {"error": "Invalid doc_id: Must provide a valid document ID."}
 
-    doc = _GLOBAL_DOCUMENT_STORE.get(doc_id)
-    if not doc:
-        # Search chunks if doc_id might refer to a chunk or base doc
-        for k, v in _GLOBAL_DOCUMENT_STORE.items():
-            if v.get("doc_id") == doc_id or k == doc_id:
-                doc = v
-                break
-
+    doc = lookup_document_in_store(doc_id)
     if not doc:
         return {"error": f"Document with id '{doc_id}' not found."}
 
@@ -96,8 +89,7 @@ async def get_document_content(doc_id: str) -> dict[str, Any]:
 @mcp.tool()
 async def list_sources() -> dict[str, Any]:
     """List document count and summary breakdown by language."""
-    ar_count = 0
-    en_count = 0
+    counts: dict[str, int] = {"ar": 0, "en": 0, "mixed": 0}
     seen_docs = set()
 
     for doc in _GLOBAL_DOCUMENT_STORE.values():
@@ -106,17 +98,14 @@ async def list_sources() -> dict[str, Any]:
             continue
         seen_docs.add(did)
         lang = doc.get("language", "en")
-        if lang == "ar":
-            ar_count += 1
+        if lang in counts:
+            counts[lang] += 1
         else:
-            en_count += 1
+            counts["en"] += 1
 
     result = {
         "total_docs": len(seen_docs),
-        "by_language": {
-            "ar": ar_count,
-            "en": en_count,
-        },
+        "by_language": counts,
         "last_updated": datetime.now(timezone.utc).isoformat(),
     }
     _log_tool_to_langfuse("list_sources", {}, result)

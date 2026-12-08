@@ -5,7 +5,8 @@ import operator
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from src.retrieval.hybrid import _GLOBAL_DOCUMENT_STORE, hybrid_retrieve
+from src.retrieval.chunking import normalize_arabic_digits
+from src.retrieval.hybrid import hybrid_retrieve, lookup_document_in_store
 
 logger = logging.getLogger(__name__)
 
@@ -31,11 +32,11 @@ async def search_knowledge_base(
 
 
 def get_document(doc_id: str) -> dict[str, Any]:
-    """Retrieve full document by its doc_id."""
-    if doc_id in _GLOBAL_DOCUMENT_STORE:
-        doc = _GLOBAL_DOCUMENT_STORE[doc_id]
+    """Retrieve full document by its doc_id or aggregated chunks."""
+    doc = lookup_document_in_store(doc_id)
+    if doc is not None:
         return {
-            "doc_id": doc_id,
+            "doc_id": doc.get("doc_id", doc_id),
             "title": doc.get("title", ""),
             "full_text": doc.get("text", ""),
             "metadata": doc.get("metadata", {}),
@@ -86,6 +87,8 @@ def _eval_ast_node(node: ast.AST) -> float | int:
             raise ValueError(f"Unsupported binary operator: {op_type.__name__}")
         left = _eval_ast_node(node.left)
         right = _eval_ast_node(node.right)
+        if op_type is ast.Pow and abs(right) > 1000:
+            raise ValueError("Exponent exceeds safe limit (max 1000)")
         return _ALLOWED_OPERATORS[op_type](left, right)
     if isinstance(node, ast.UnaryOp):
         op_type = type(node.op)
@@ -97,10 +100,16 @@ def _eval_ast_node(node: ast.AST) -> float | int:
 
 
 def calculate(expression: str) -> str:
-    """Safely evaluate mathematical expressions."""
+    """Safely evaluate mathematical expressions including Eastern Arabic numerals."""
     try:
-        # Clean expression
-        clean_expr = expression.strip().replace("^", "**").replace("×", "*").replace("÷", "/")
+        # Clean expression and convert Eastern Arabic / Persian numerals
+        clean_expr = normalize_arabic_digits(expression).strip()
+        clean_expr = (
+            clean_expr.replace("^", "**")
+            .replace("×", "*")
+            .replace("÷", "/")
+            .replace("٫", ".")
+        )
         parsed = ast.parse(clean_expr, mode="eval")
         result = _eval_ast_node(parsed.body)
         return str(result)

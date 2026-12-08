@@ -1,6 +1,7 @@
 from datetime import datetime
 import pytest
-from src.mcp_servers.knowledge_base import get_document_content, search_documents
+from src.agents.tools import get_document
+from src.mcp_servers.knowledge_base import get_document_content, list_sources, search_documents
 from src.mcp_servers.utilities import calculate, convert_hijri_gregorian, get_current_datetime
 from src.retrieval.chunking import chunk_documents
 from src.retrieval.hybrid import BM25Index, set_retrieval_components
@@ -63,3 +64,41 @@ def test_utility_mcp_math_and_calendar():
     # Reverse
     hijri_back = convert_hijri_gregorian(greg_date, direction="gregorian_to_hijri")
     assert hijri_back.startswith("1445-")
+
+    # Eastern Arabic numerals support
+    assert float(calculate("٢٥ × ٤ + ٥")) == 105.0
+    assert calculate("2 ** 5000").startswith("Error:")
+    greg_from_ar = convert_hijri_gregorian("١٤٤٥-٠٩-٠١", direction="hijri_to_gregorian")
+    assert greg_from_ar == greg_date
+
+
+@pytest.mark.asyncio
+async def test_kb_mcp_list_sources_and_chunk_reconstruction():
+    chunks_only_doc = {
+        "doc_chunked_c0": {
+            "doc_id": "doc_chunked",
+            "chunk_id": "doc_chunked_c0",
+            "chunk_index": 0,
+            "text": "Part one.",
+            "language": "mixed",
+            "metadata": {"title": "Mixed Doc"},
+        },
+        "doc_chunked_c1": {
+            "doc_id": "doc_chunked",
+            "chunk_id": "doc_chunked_c1",
+            "chunk_index": 1,
+            "text": "Part two.",
+            "language": "mixed",
+            "metadata": {"title": "Mixed Doc"},
+        },
+    }
+    set_retrieval_components(document_store=chunks_only_doc)
+
+    reconstructed = await get_document_content("doc_chunked")
+    assert reconstructed["full_text"] == "Part one. Part two."
+
+    agent_doc = get_document("doc_chunked")
+    assert agent_doc["full_text"] == "Part one. Part two."
+
+    summary = await list_sources()
+    assert summary["by_language"]["mixed"] >= 1
