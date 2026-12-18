@@ -159,3 +159,20 @@ def test_injected_retriever_uses_real_rank_positions(tmp_path, monkeypatch):
     assert result["ndcg_10"] > 0.6
     assert result["recall_at_5"] == 1.0
     assert result["benchmarks_verified"] is False
+
+
+def test_regression_rejects_boolean_and_nonfinite_scores():
+    scores = {
+        "faithfulness": True,
+        "answer_relevancy": float("nan"),
+        "context_precision": float("inf"),
+        "context_recall": 0.70,
+        "mrr_10": 0.65,
+        "language_consistency": 0.95,
+    }
+    passed, failures = check_regression(scores)
+    assert passed is False
+    assert len(failures) == 3
+    assert any("faithfulness" in f for f in failures)
+    assert any("answer_relevancy" in f for f in failures)
+    assert any("context_precision" in f for f in failures)

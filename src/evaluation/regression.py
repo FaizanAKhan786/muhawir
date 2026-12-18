@@ -1,3 +1,4 @@
+import math
 from typing import Any
 
 THRESHOLDS: dict[str, float] = {
@@ -27,7 +28,7 @@ def check_regression(
             continue
 
         raw_score = current_scores[metric]
-        if raw_score is None:
+        if raw_score is None or isinstance(raw_score, bool):
             failures.append(f"Metric '{metric}' has not been evaluated")
             continue
         try:
@@ -35,7 +36,7 @@ def check_regression(
         except (TypeError, ValueError):
             failures.append(f"Metric '{metric}' has no numeric measured value")
             continue
-        if not __import__("math").isfinite(score):
+        if not math.isfinite(score):
             failures.append(f"Metric '{metric}' has a non-finite value")
             continue
         if score < threshold:

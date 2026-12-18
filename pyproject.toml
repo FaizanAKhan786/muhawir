@@ -60,4 +60,7 @@ ignore_missing_imports = true
 minversion = "7.0"
 addopts = "-ra -q"
 asyncio_mode = "auto"
+markers = [
+    "asyncio: mark test as an asyncio coroutine",
+]
 testpaths = ["tests"]
