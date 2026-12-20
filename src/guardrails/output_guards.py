@@ -192,9 +192,8 @@ def run_output_guards(
     combined_metadata.update(pii_result.metadata)
     current_text = pii_result.modified_text  # use redacted version
 
-    # Output is "allowed" if no hard violations (PII redaction is non-blocking)
-    hard_violations = [v for v in all_violations if "hallucination" in v.lower() or "missing citations" in v.lower()]
-    allowed = len(hard_violations) == 0
+    # Output is "allowed" if hallucination and structural checks pass (PII redaction is non-blocking)
+    allowed = halluc_result.allowed and struct_result.allowed
 
     return GuardrailResult(
         allowed=allowed,

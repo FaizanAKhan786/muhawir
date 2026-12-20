@@ -249,3 +249,16 @@ def test_clean_output_passes_all_guards():
         language="en",
     )
     assert result.allowed is True
+
+
+def test_output_guards_block_language_mismatch_and_empty_answer():
+    mismatch = run_output_guards(
+        answer="Qatar Vision 2030 focuses on sustainable development [Source 1].",
+        citations=[{"doc_id": "d1", "chunk_id": "c1", "text_snippet": "sustainable development"}],
+        language="ar",
+    )
+    assert mismatch.allowed is False
+    assert any("Arabic" in v for v in mismatch.violations)
+
+    empty = run_output_guards(answer="", citations=[], language="en")
+    assert empty.allowed is False
